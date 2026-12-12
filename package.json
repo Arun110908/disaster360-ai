@@ -6,7 +6,7 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node --no-warnings server/index.js",
-    "build": "npm --prefix client run build",
+    "build": "npm --prefix client install --include=dev && npm --prefix client run build",
     "setup": "npm install && npm --prefix client install && npm run build",
     "dev": "node --no-warnings --watch server/index.js",
     "dev:client": "npm --prefix client run dev"
