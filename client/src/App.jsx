@@ -1,167 +1,128 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, ListChecks, FilePlus2, Siren, RefreshCw, Loader2, CheckCircle2, XCircle, AlertTriangle, WifiOff } from 'lucide-react';
-import { api } from './api.js';
-import Dashboard from './components/Dashboard.jsx';
-import ReportForm from './components/ReportForm.jsx';
-import Incidents, { NO_FILTERS } from './components/Incidents.jsx';
-import IncidentModal from './components/IncidentModal.jsx';
+import { useEffect, useState } from "react";
+import { api } from "./api.js";
 
-const NAV = [
-  { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
-  { id: 'incidents', label: 'Incidents', Icon: ListChecks },
-  { id: 'report', label: 'Report', Icon: FilePlus2 },
-];
-const TITLES = { dashboard: 'Emergency Dashboard', incidents: 'Incident Management', report: 'Report an Emergency' };
-
-function Toasts({ toasts }) {
-  return (
-    <div className="pointer-events-none fixed inset-x-0 top-4 z-[60] flex flex-col items-center gap-2 px-4" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className={`pointer-events-auto flex max-w-md animate-slideIn items-center gap-2 rounded-lg px-4 py-3 text-sm font-semibold text-white shadow-lg ${t.type === 'success' ? 'bg-green-600' : 'bg-red-600'}`}>
-          {t.type === 'success' ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <XCircle className="h-5 w-5 shrink-0" />}
-          {t.message}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ConfirmDelete({ incident, busy, onCancel, onConfirm }) {
-  if (!incident) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/70 p-4 backdrop-blur-sm" role="alertdialog" aria-modal="true" aria-label="Confirm delete">
-      <div className="w-full max-w-sm animate-slideIn rounded-2xl bg-white p-6 shadow-2xl">
-        <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600"><AlertTriangle className="h-6 w-6" /></span>
-        <h3 className="text-lg font-bold text-navy-900">Delete this incident?</h3>
-        <p className="mt-1 text-sm text-slate-600"><b>#{incident.id} · {incident.title}</b> will be permanently removed. This cannot be undone.</p>
-        <div className="mt-5 flex justify-end gap-2">
-          <button onClick={onCancel} disabled={busy} className="btn-ghost">Cancel</button>
-          <button onClick={onConfirm} disabled={busy} className="btn-danger">{busy && <Loader2 className="h-4 w-4 animate-spin" />}Delete</button>
-        </div>
-      </div>
-    </div>
-  );
-}
+const INITIAL_FORM = { title: "", description: "", category: "flood", location: "", peopleAffected: 0, contact: "" };
 
 export default function App() {
-  const [view, setView] = useState('dashboard');
+  const [tab, setTab] = useState("dashboard");
   const [incidents, setIncidents] = useState([]);
   const [stats, setStats] = useState(null);
+  const [filterStatus, setFilterStatus] = useState("ALL");
+  const [search, setSearch] = useState("");
+  const [form, setForm] = useState(INITIAL_FORM);
+  const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [filters, setFilters] = useState(NO_FILTERS);
-  const [openId, setOpenId] = useState(null);
-  const [toDelete, setToDelete] = useState(null);
-  const [deleting, setDeleting] = useState(false);
-  const [toasts, setToasts] = useState([]);
-  const toastId = useRef(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
-  const notify = useCallback((type, message) => {
-    const id = ++toastId.current;
-    setToasts((t) => [...t, { id, type, message }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3800);
-  }, []);
-
-  const refresh = useCallback(async (initial = false) => {
-    if (initial) setLoading(true);
+  async function loadAll() {
+    setLoading(true);
+    setError("");
     try {
-      const [list, st] = await Promise.all([api.list(), api.stats()]);
-      setIncidents(list); setStats(st); setError(null);
-    } catch (e) {
-      setError(e.message);
+      const [listRes, statsRes] = await Promise.all([api.list(), api.stats()]);
+      setIncidents(Array.isArray(listRes) ? listRes : []);
+      setStats(statsRes || null);
+    } catch (err) {
+      setError(err.message || "Failed to load data");
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  useEffect(() => { refresh(true); }, [refresh]);
-  // light polling so a second admin's changes show up too
-  useEffect(() => { const t = setInterval(() => refresh(), 15000); return () => clearInterval(t); }, [refresh]);
-
-  const goToIncidents = (f) => { setFilters({ ...NO_FILTERS, ...f }); setView('incidents'); window.scrollTo({ top: 0 }); };
-  const openIncident = incidents.find((i) => i.id === openId) || null;
-
-  async function updateIncident(id, patch) {
-    try {
-      await api.update(id, patch);
-      await refresh();
-      notify('success', patch.severity ? `Severity updated to ${patch.severity}` : `Status changed to ${patch.status}`);
-    } catch (e) { notify('error', e.message); }
   }
 
-  async function confirmDelete() {
-    setDeleting(true);
+  useEffect(() => { loadAll(); }, []);
+
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      try { setPreview(await api.classify(form)); } catch { setPreview(null); }
+    }, 200);
+    return () => clearTimeout(t);
+  }, [form.category, form.title, form.description, form.peopleAffected]);
+
+  async function handleCreate(e) {
+    e.preventDefault();
+    setSubmitting(true);
+    setError("");
     try {
-      await api.remove(toDelete.id);
-      notify('success', `Incident #${toDelete.id} deleted`);
-      if (openId === toDelete.id) setOpenId(null);
-      setToDelete(null);
-      await refresh();
-    } catch (e) { notify('error', e.message); }
-    finally { setDeleting(false); }
+      await api.create({ ...form, peopleAffected: Number(form.peopleAffected) });
+      setForm(INITIAL_FORM);
+      await loadAll();
+      setTab("incidents");
+    } catch (err) {
+      setError(err.message || "Could not report incident");
+    } finally {
+      setSubmitting(false);
+    }
   }
+
+  async function handleStatusChange(id, status) {
+    try { await api.update(id, { status }); await loadAll(); }
+    catch (err) { setError(err.message || "Could not update status"); }
+  }
+
+  const visible = incidents.filter((item) => {
+    const matchStatus = filterStatus === "ALL" || item.status === filterStatus;
+    const q = search.trim().toLowerCase();
+    const matchQuery = !q || item.title.toLowerCase().includes(q) || item.location.toLowerCase().includes(q) || item.category.toLowerCase().includes(q);
+    return matchStatus && matchQuery;
+  });
 
   return (
-    <div className="min-h-screen md:flex">
-      {/* Sidebar (desktop) */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col bg-navy-900 text-slate-300 md:flex">
-        <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-alert text-white animate-pulseRing"><Siren className="h-6 w-6" /></span>
-          <div className="leading-tight"><p className="font-extrabold text-white">ERDM</p><p className="text-[11px] uppercase tracking-wider text-slate-400">Response Platform</p></div>
-        </div>
-        <nav className="flex-1 space-y-1 p-3">
-          {NAV.map(({ id, label, Icon }) => (
-            <button key={id} onClick={() => { if (id === 'incidents') setFilters(NO_FILTERS); setView(id); }}
-              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition ${view === id ? 'bg-alert text-white shadow' : 'hover:bg-white/10 hover:text-white'}`}>
-              <Icon className="h-5 w-5" />{label}
-              {id === 'incidents' && stats && <span className="ml-auto rounded-full bg-white/15 px-2 text-xs">{stats.total}</span>}
-            </button>
+    <div style={{ minHeight: "100vh", display: "flex", background: "#0b1220", color: "#f8fafc", fontFamily: "Inter, system-ui, sans-serif" }}>
+      <aside style={{ width: 240, background: "#111827", padding: 20, borderRight: "1px solid #1f2937", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+        <div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: "#f43f5e" }}>DISASTER 360</div>
+          <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 24 }}>RESPONSE PLATFORM</div>
+          {[["dashboard", "Dashboard"], ["incidents", "Incidents"], ["report", "Report Emergency"]].map(([key, label]) => (
+            <button key={key} onClick={() => setTab(key)} style={{ display: "block", width: "100%", textAlign: "left", padding: "10px 14px", marginBottom: 8, borderRadius: 8, border: "none", cursor: "pointer", background: tab === key ? "#e11d48" : "transparent", color: "#fff", fontWeight: 600 }}>{label}</button>
           ))}
-        </nav>
-        <p className="border-t border-white/10 p-4 text-xs text-slate-500">CODE CLASH 2026 · Round 1</p>
+        </div>
+        <div style={{ fontSize: 12, color: "#64748b" }}>AI Severity & Response</div>
       </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col pb-20 md:pb-0">
-        <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur sm:px-8">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-alert text-white md:hidden"><Siren className="h-5 w-5" /></span>
-          <h1 className="text-lg font-extrabold text-navy-900 sm:text-xl">{TITLES[view]}</h1>
-          <button onClick={() => refresh()} aria-label="Refresh data" className="btn-ghost ml-auto px-3"><RefreshCw className="h-4 w-4" /><span className="hidden sm:inline">Refresh</span></button>
-          {view !== 'report' && <button onClick={() => setView('report')} className="btn-primary hidden sm:inline-flex"><FilePlus2 className="h-4 w-4" />Report Emergency</button>}
-        </header>
-
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-8">
-          {loading ? (
-            <div className="flex flex-col items-center gap-3 py-32 text-slate-500"><Loader2 className="h-8 w-8 animate-spin text-alert" />Loading incidents…</div>
-          ) : error && !stats ? (
-            <div className="card mx-auto flex max-w-md flex-col items-center gap-3 p-8 text-center">
-              <WifiOff className="h-10 w-10 text-alert" />
-              <p className="font-bold text-navy-900">Something went wrong</p>
-              <p className="text-sm text-slate-600">{error}</p>
-              <button onClick={() => refresh(true)} className="btn-primary"><RefreshCw className="h-4 w-4" />Try again</button>
+      <main style={{ flex: 1, padding: 28 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+          <h1 style={{ margin: 0, fontSize: 24 }}>Emergency Command Center</h1>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button onClick={loadAll} style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #334155", background: "#1e293b", color: "#fff", cursor: "pointer" }}>Refresh</button>
+            <button onClick={() => setTab("report")} style={{ padding: "8px 14px", borderRadius: 8, border: "none", background: "#e11d48", color: "#fff", fontWeight: 600, cursor: "pointer" }}>+ Report Emergency</button>
+          </div>
+        </div>
+        {error && <div style={{ background: "#450a0a", border: "1px solid #dc2626", color: "#fecaca", padding: 14, borderRadius: 10, marginBottom: 20 }}>{error}</div>}
+        {loading ? (<div style={{ color: "#94a3b8" }}>Loading emergency data...</div>) : tab === "dashboard" ? (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 16 }}>
+            {[["Total Incidents", stats?.total ?? 0], ["Active Critical", stats?.activeCritical ?? 0], ["Pending", stats?.pending ?? 0], ["Resolved", stats?.resolved ?? 0], ["People Affected", stats?.peopleAffected ?? 0]].map(([label, val]) => (
+              <div key={label} style={{ background: "#111827", border: "1px solid #1f2937", borderRadius: 12, padding: 18 }}><div style={{ fontSize: 13, color: "#94a3b8" }}>{label}</div><div style={{ fontSize: 28, fontWeight: 700, marginTop: 6 }}>{val}</div></div>
+            ))}
+          </div>
+        ) : tab === "incidents" ? (
+          <div>
+            <div style={{ display: "flex", gap: 12, marginBottom: 18, flexWrap: "wrap" }}>
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search title, location, category..." style={{ padding: "8px 12px", borderRadius: 8, border: "1px solid #334155", background: "#111827", color: "#fff", minWidth: 240 }} />
+              {["ALL", "Reported", "Pending", "In Progress", "Resolved"].map((st) => (
+                <button key={st} onClick={() => setFilterStatus(st)} style={{ padding: "8px 12px", borderRadius: 8, border: "1px solid #334155", background: filterStatus === st ? "#2563eb" : "#111827", color: "#fff", cursor: "pointer" }}>{st}</button>
+              ))}
             </div>
-          ) : (
-            <>
-              {error && <div className="mb-4 flex items-center gap-2 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-800 ring-1 ring-amber-200"><WifiOff className="h-4 w-4" />{error} — showing last loaded data.</div>}
-              {view === 'dashboard' && <Dashboard stats={stats} incidents={incidents} onOpen={setOpenId} goToIncidents={goToIncidents} />}
-              {view === 'incidents' && <Incidents incidents={incidents} total={incidents.length} filters={filters} setFilters={setFilters} onOpen={setOpenId} onDelete={setToDelete} />}
-              {view === 'report' && <ReportForm notify={notify} onSubmitted={async () => { await refresh(); setView('dashboard'); window.scrollTo({ top: 0 }); }} />}
-            </>
-          )}
-        </main>
-      </div>
-
-      {/* Bottom nav (mobile) */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-white/10 bg-navy-900 md:hidden">
-        {NAV.map(({ id, label, Icon }) => (
-          <button key={id} onClick={() => { if (id === 'incidents') setFilters(NO_FILTERS); setView(id); }} className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold ${view === id ? 'text-white' : 'text-slate-400'}`}>
-            <span className={`rounded-full px-4 py-1 ${view === id ? 'bg-alert' : ''}`}><Icon className="h-5 w-5" /></span>{label}
-          </button>
-        ))}
-      </nav>
-
-      <IncidentModal incident={openIncident} onClose={() => setOpenId(null)} onUpdate={updateIncident} onDelete={setToDelete} />
-      <ConfirmDelete incident={toDelete} busy={deleting} onCancel={() => setToDelete(null)} onConfirm={confirmDelete} />
-      <Toasts toasts={toasts} />
+            <div style={{ display: "grid", gap: 12 }}>
+              {visible.map((inc) => (
+                <div key={inc.id} style={{ background: "#111827", border: "1px solid #1f2937", borderRadius: 12, padding: 16, display: "flex", justifyContent: "space-between", gap: 16, alignItems: "center" }}>
+                  <div><div style={{ fontWeight: 700, fontSize: 16 }}>{inc.title}</div><div style={{ fontSize: 13, color: "#94a3b8", marginTop: 4 }}>{inc.location} • {inc.category.toUpperCase()} • {inc.peopleAffected} affected • Severity: <strong>{inc.severity}</strong></div></div>
+                  <select value={inc.status} onChange={(e) => handleStatusChange(inc.id, e.target.value)} style={{ padding: "8px 10px", borderRadius: 8, background: "#1e293b", color: "#fff", border: "1px solid #475569" }}>{["Reported", "Pending", "In Progress", "Resolved"].map((s) => (<option key={s} value={s}>{s}</option>))}</select>
+                </div>
+              ))}
+              {!visible.length && <div style={{ color: "#94a3b8" }}>No incidents match your filter.</div>}
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleCreate} style={{ maxWidth: 600, background: "#111827", border: "1px solid #1f2937", borderRadius: 12, padding: 20, display: "grid", gap: 14 }}>
+            <input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Incident title (min 5 chars)" style={{ padding: 10, borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#fff" }} />
+            <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} style={{ padding: 10, borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#fff" }}>{["fire", "accident", "medical", "flood", "collapse", "other"].map((c) => (<option key={c} value={c}>{c}</option>))}</select>
+            <input required value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="Location" style={{ padding: 10, borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#fff" }} />
+            <input type="number" min={0} max={100000} value={form.peopleAffected} onChange={(e) => setForm({ ...form, peopleAffected: e.target.value })} placeholder="People affected" style={{ padding: 10, borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#fff" }} />
+            <textarea required rows={4} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Describe situation (min 10 chars)" style={{ padding: 10, borderRadius: 8, border: "1px solid #334155", background: "#0b1220", color: "#fff" }} />
+            {preview && <div style={{ fontSize: 13, color: "#93c5fd", background: "#0f172a", padding: 10, borderRadius: 8 }}>Predicted Severity: <strong>{preview.severity}</strong> ({preview.reasons?.join(", ")})</div>}
+            <button type="submit" disabled={submitting} style={{ padding: "10px 16px", borderRadius: 8, border: "none", background: "#e11d48", color: "#fff", fontWeight: 700, cursor: "pointer" }}>{submitting ? "Submitting..." : "Submit Emergency Report"}</button>
+          </form>
+        )}
+      </main>
     </div>
   );
 }

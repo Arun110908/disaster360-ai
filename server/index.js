@@ -50,10 +50,12 @@ function validateIncident(b) {
   else if (description.length > 1000) errors.description = 'Description must be 1000 characters or fewer';
   if (!CATEGORIES.includes(b.category)) errors.category = 'Select an emergency category';
   if (location.length < 3) errors.location = 'Location is required';
-  if (b.peopleAffected === '' || b.peopleAffected == null || !Number.isInteger(people) || people < 0 || people > 100000)
+  if (b.peopleAffected === '' || b.peopleAffected == null || !Number.isInteger(people) || people < 0 || people > 100000) {
     errors.peopleAffected = 'Enter a whole number between 0 and 100000';
-  if (contact && !/^[+\d][\d\s\-()]{6,17}$|^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact))
+  }
+  if (contact && !/^[+\d][\d\s\-()]{6,17}$|^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) {
     errors.contact = 'Enter a valid phone number or email';
+  }
 
   return {
     errors,
@@ -107,7 +109,10 @@ app.post('/api/classify', (req, res, next) => {
   try {
     const b = req.body || {};
     res.json(classifySeverity({
-      category: b.category, title: b.title || '', description: b.description || '', peopleAffected: b.peopleAffected,
+      category: b.category,
+      title: b.title || '',
+      description: b.description || '',
+      peopleAffected: b.peopleAffected,
     }));
   } catch (err) {
     next(err);
@@ -120,11 +125,22 @@ app.post('/api/incidents', (req, res, next) => {
     if (Object.keys(errors).length) return res.status(400).json({ error: 'Validation failed', errors });
     const { severity, reasons } = classifySeverity(value);
     const now = new Date().toISOString();
-    const info = db.prepare(`INSERT INTO incidents
-      (title, description, category, location, people_affected, contact, severity, severity_reasons, status, created_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?, 'Reported', ?, ?)`)
-      .run(value.title, value.description, value.category, value.location, value.peopleAffected, value.contact,
-        severity, JSON.stringify(reasons), now, now);
+    const info = db.prepare(`
+      INSERT INTO incidents
+        (title, description, category, location, people_affected, contact, severity, severity_reasons, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Reported', ?, ?)
+    `).run(
+      value.title,
+      value.description,
+      value.category,
+      value.location,
+      value.peopleAffected,
+      value.contact,
+      severity,
+      JSON.stringify(reasons),
+      now,
+      now
+    );
     const row = db.prepare('SELECT * FROM incidents WHERE id = ?').get(Number(info.lastInsertRowid));
     res.status(201).json(toDto(row));
   } catch (err) {
@@ -171,14 +187,17 @@ app.get('/api/stats', (_req, res, next) => {
     for (const r of db.prepare('SELECT severity, COUNT(*) AS c FROM incidents GROUP BY severity').all()) bySeverity[r.severity] = r.c;
     const byStatus = Object.fromEntries(STATUSES.map((s) => [s, 0]));
     for (const r of db.prepare('SELECT status, COUNT(*) AS c FROM incidents GROUP BY status').all()) byStatus[r.status] = r.c;
+
     res.json({
       total: one('SELECT COUNT(*) AS c FROM incidents'),
       critical: one("SELECT COUNT(*) AS c FROM incidents WHERE severity = 'Critical'"),
       pending: one("SELECT COUNT(*) AS c FROM incidents WHERE status = 'Pending'"),
       resolved: one("SELECT COUNT(*) AS c FROM incidents WHERE status = 'Resolved'"),
       activeCritical: one("SELECT COUNT(*) AS c FROM incidents WHERE severity = 'Critical' AND status != 'Resolved'"),
-      peopleAffected: one('SELECT COALESCE(SUM(people_affected),0) AS c FROM incidents WHERE status != \'Resolved\''),
-      byCategory, bySeverity, byStatus,
+      peopleAffected: one("SELECT COALESCE(SUM(people_affected),0) AS c FROM incidents WHERE status != 'Resolved'"),
+      byCategory,
+      bySeverity,
+      byStatus,
     });
   } catch (err) {
     next(err);
