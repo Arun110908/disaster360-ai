@@ -1,10 +1,7 @@
 services:
   - type: web
-    name: emergency-response-platform
-    runtime: node
-    plan: free
-    buildCommand: npm install && npm --prefix client install --include=dev && npm run build
-    startCommand: npm start
-    envVars:
-      - key: NODE_VERSION
-        value: 22
+    runtime: static
+    name: disaster360-ai
+    rootDir: emergency-platform
+    buildCommand: npm install && npm run build
+    staticPublishPath: client/dist
