@@ -2,6 +2,5 @@ services:
   - type: web
     runtime: static
     name: disaster360-ai
-    rootDir: emergency-platform
     buildCommand: npm install && npm run build
     staticPublishPath: client/dist
