@@ -2,5 +2,5 @@ services:
   - type: web
     runtime: static
     name: disaster360-ai
-    buildCommand: npm install && npm run build
+    buildCommand: npm install && npm --prefix client install && npm run build
     staticPublishPath: client/dist
